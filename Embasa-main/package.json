@@ -1,0 +1,13 @@
+{
+  "name": "embasa-coletasegura",
+  "private": true,
+  "scripts": {
+    "instalar": "npm --prefix servidor install && npm --prefix coleta-segura install",
+    "seed": "npm --prefix servidor run seed -- --reset",
+    "servidor": "npm --prefix servidor start",
+    "front": "npm --prefix coleta-segura start",
+    "build": "npm --prefix coleta-segura run build",
+    "producao": "npm run build && npm run servidor",
+    "test": "npm --prefix servidor test && npm --prefix coleta-segura test -- --watch=false"
+  }
+}

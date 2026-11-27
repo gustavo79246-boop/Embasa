@@ -1,0 +1,295 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import { criarApp } from '../src/app.js';
+import { config as base } from '../src/config.js';
+import { distancia } from '../src/face.js';
+import { resolverPeriodo } from '../src/analytics.js';
+import { semear } from '../src/seed.js';
+import { bancoFalso } from './fake-mongo.js';
+
+const config = { ...base, limiteAuth: 10000, frontDist: '/nao-existe' };
+let servidor; let url; let db;
+
+const rand = (n) => Array.from({ length: n }, () => Math.random() * 2 - 1);
+const norm = (v) => { const m = Math.hypot(...v); return v.map((x) => x / m); };
+const rostoA = norm(rand(128));
+const rostoB = norm(rand(128));
+const amostra = (rosto, ruido = 0.01) => rosto.map((x) => x + (Math.random() - 0.5) * ruido);
+
+async function req(metodo, caminho, { token, corpo } = {}) {
+  const r = await fetch(url + caminho, { method: metodo, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: corpo ? JSON.stringify(corpo) : undefined });
+  const tipo = r.headers.get('content-type') ?? '';
+  return { status: r.status, h: r.headers, corpo: tipo.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer()) };
+}
+
+/** Faz o fluxo completo (senha + cadastro/verificação facial) e devolve o token da sessão. */
+async function entrar(matricula, rosto, senha = 'embasa123') {
+  const l = await req('POST', '/api/auth/login', { corpo: { matricula, senha } });
+  assert.equal(l.status, 200, JSON.stringify(l.corpo));
+  const d = await req('GET', '/api/auth/face/desafio', { token: l.corpo.preToken });
+  if (l.corpo.etapa === 'face-cadastrar') {
+    const c = await req('POST', '/api/auth/face/cadastrar', { token: l.corpo.preToken, corpo: { descritores: [amostra(rosto), amostra(rosto), amostra(rosto), amostra(rosto)], desafio: d.corpo.token } });
+    assert.equal(c.status, 200, JSON.stringify(c.corpo));
+    return c.corpo.token;
+  }
+  const v = await req('POST', '/api/auth/face/verificar', { token: l.corpo.preToken, corpo: { descritor: amostra(rosto), desafio: d.corpo.token } });
+  assert.equal(v.status, 200, JSON.stringify(v.corpo));
+  return v.corpo.token;
+}
+
+before(async () => {
+  db = bancoFalso();
+  await semear(db, { agora: new Date() });
+  servidor = criarApp(db, config).listen(0);
+  url = `http://127.0.0.1:${servidor.address().port}`;
+});
+after(() => servidor.close());
+
+describe('autenticação e verificação facial', () => {
+  it('rejeita senha errada e bloqueia após 5 falhas', async () => {
+    for (let i = 0; i < 4; i++) assert.equal((await req('POST', '/api/auth/login', { corpo: { matricula: '205610', senha: 'errada' } })).status, 401);
+    assert.equal((await req('POST', '/api/auth/login', { corpo: { matricula: '205610', senha: 'errada' } })).status, 401);
+    const b = await req('POST', '/api/auth/login', { corpo: { matricula: '205610', senha: 'embasa123' } });
+    assert.equal(b.status, 429);
+  });
+
+  it('exige cadastro facial na primeira entrada e verificação depois', async () => {
+    const l1 = await req('POST', '/api/auth/login', { corpo: { matricula: '204871', senha: 'embasa123' } });
+    assert.equal(l1.corpo.etapa, 'face-cadastrar');
+    const sem = await req('GET', '/api/pontos', { token: l1.corpo.preToken });
+    assert.equal(sem.status, 401, 'token parcial não pode acessar dados');
+    const token = await entrar('204871', rostoA);
+    assert.equal((await req('GET', '/api/auth/eu', { token })).corpo.usuario.faceCadastrada, true);
+    const l2 = await req('POST', '/api/auth/login', { corpo: { matricula: '204871', senha: 'embasa123' } });
+    assert.equal(l2.corpo.etapa, 'face-verificar');
+  });
+
+  it('recusa outro rosto, aceita o dono e não aceita desafio repetido', async () => {
+    const l = await req('POST', '/api/auth/login', { corpo: { matricula: '204871', senha: 'embasa123' } });
+    const d = await req('GET', '/api/auth/face/desafio', { token: l.corpo.preToken });
+    const errado = await req('POST', '/api/auth/face/verificar', { token: l.corpo.preToken, corpo: { descritor: amostra(rostoB), desafio: d.corpo.token } });
+    assert.equal(errado.status, 401);
+    const replay = await req('POST', '/api/auth/face/verificar', { token: l.corpo.preToken, corpo: { descritor: amostra(rostoA), desafio: d.corpo.token } });
+    assert.equal(replay.status, 400, 'desafio já consumido');
+    const d2 = await req('GET', '/api/auth/face/desafio', { token: l.corpo.preToken });
+    const ok = await req('POST', '/api/auth/face/verificar', { token: l.corpo.preToken, corpo: { descritor: amostra(rostoA), desafio: d2.corpo.token } });
+    assert.equal(ok.status, 200);
+    assert.ok(ok.corpo.token);
+  });
+
+  it('valida o formato do descritor e a consistência das amostras no cadastro', async () => {
+    const l = await req('POST', '/api/auth/login', { corpo: { matricula: '204915', senha: 'embasa123' } });
+    const d = await req('GET', '/api/auth/face/desafio', { token: l.corpo.preToken });
+    assert.equal((await req('POST', '/api/auth/face/cadastrar', { token: l.corpo.preToken, corpo: { descritores: [[1, 2], [1], [2]], desafio: d.corpo.token } })).status, 400);
+    const misto = await req('POST', '/api/auth/face/cadastrar', { token: l.corpo.preToken, corpo: { descritores: [amostra(rostoA), amostra(rostoB), amostra(rostoA)], desafio: d.corpo.token } });
+    assert.equal(misto.status, 422);
+  });
+
+  it('não deixa trocar o rosto cadastrado só com a senha', async () => {
+    const l = await req('POST', '/api/auth/login', { corpo: { matricula: '204871', senha: 'embasa123' } });
+    const d = await req('GET', '/api/auth/face/desafio', { token: l.corpo.preToken });
+    const r = await req('POST', '/api/auth/face/cadastrar', { token: l.corpo.preToken, corpo: { descritores: [amostra(rostoB), amostra(rostoB), amostra(rostoB)], desafio: d.corpo.token } });
+    assert.equal(r.status, 409);
+  });
+});
+
+describe('coletas e escopo por papel', () => {
+  let tecnico; let gestor;
+  before(async () => { tecnico = await entrar('204871', rostoA); gestor = await entrar('100200', rostoB); });
+
+  it('registra coleta com código, fora da faixa e verificação facial', async () => {
+    const r = await req('POST', '/api/coletas', { token: tecnico, corpo: { pontoId: 'p08', leituras: { ph: 7.1, temperatura: 25, cloro: 0.1, turbidez: 0.9 }, observacoes: 'teste', lat: -12.95, lng: -38.36, temFoto: true } });
+    assert.equal(r.status, 201);
+    assert.match(r.corpo.codigoAmostra, /^CS-\d{8}-\d{3}$/);
+    assert.deepEqual(r.corpo.foraDaFaixa, ['cloro']);
+    assert.equal(r.corpo.verificacaoFacial.metodo, 'login');
+    assert.equal(r.corpo.tecnico, 'João Santos');
+    const r2 = await req('POST', '/api/coletas', { token: tecnico, corpo: { pontoId: 'p01', leituras: { ph: 7, temperatura: 25, cloro: 1, turbidez: 1 } } });
+    const n1 = Number(r.corpo.codigoAmostra.slice(-3)); const n2 = Number(r2.corpo.codigoAmostra.slice(-3));
+    assert.equal(n2, n1 + 1, 'sequência do dia contínua');
+  });
+
+  it('rejeita leituras inválidas ou obrigatórias ausentes', async () => {
+    assert.equal((await req('POST', '/api/coletas', { token: tecnico, corpo: { pontoId: 'p01', leituras: { ph: 99, temperatura: 25, cloro: 1, turbidez: 1 } } })).status, 400);
+    assert.equal((await req('POST', '/api/coletas', { token: tecnico, corpo: { pontoId: 'p01', leituras: { ph: 7, temperatura: 25 } } })).status, 400);
+    assert.equal((await req('POST', '/api/coletas', { token: tecnico, corpo: { pontoId: 'nao', leituras: {} } })).status, 404);
+  });
+
+  it('técnico vê só as próprias coletas; gestor vê todas', async () => {
+    const t = (await req('GET', '/api/coletas', { token: tecnico })).corpo;
+    const g = (await req('GET', '/api/coletas', { token: gestor })).corpo;
+    assert.ok(t.length > 0 && t.every((c) => c.matricula === '204871'));
+    assert.ok(g.length > t.length);
+  });
+
+  it('equipe é restrita ao gestor e permite resetar a biometria', async () => {
+    assert.equal((await req('GET', '/api/equipe', { token: tecnico })).status, 403);
+    const lista = await req('GET', '/api/equipe', { token: gestor });
+    assert.equal(lista.status, 200);
+    assert.ok(lista.corpo.find((u) => u.matricula === '204871').faceCadastrada);
+    assert.equal((await req('POST', '/api/equipe/u204871/resetar-face', { token: gestor })).status, 200);
+    const l = await req('POST', '/api/auth/login', { corpo: { matricula: '204871', senha: 'embasa123' } });
+    assert.equal(l.corpo.etapa, 'face-cadastrar');
+    await entrar('204871', rostoA); // recadastra para os próximos testes
+  });
+});
+
+describe('painel, comparativos e Excel', () => {
+  let tecnico; let gestor;
+  before(async () => { tecnico = await entrar('204871', rostoA); gestor = await entrar('100200', rostoB); });
+
+  it('dashboard traz KPIs, séries, comparativo e insights', async () => {
+    const r = await req('GET', '/api/dashboard?periodo=30&param=cloro', { token: gestor });
+    assert.equal(r.status, 200);
+    const d = r.corpo;
+    assert.equal(d.periodo.dias, 30);
+    assert.equal(d.serieDiaria.length, 30);
+    assert.ok(d.kpis.atual.total > 50 && d.kpis.anterior.total > 50);
+    assert.equal(d.porPonto.length, 12);
+    assert.equal(d.porTipo.reduce((s, t) => s + t.total, 0), d.kpis.atual.total);
+    assert.equal(d.serieDiaria.reduce((s, x) => s + x.atual.total, 0), d.kpis.atual.total);
+    assert.ok(d.insights.length > 0);
+    assert.equal(d.parametro.key, 'cloro');
+    assert.equal(d._atual, undefined, 'registros brutos não vão para o navegador');
+    const p08 = d.porPonto.find((p) => p.pontoId === 'p08');
+    assert.ok(p08.media_cloro < p08.mediaAnterior_cloro, 'queda de cloro em Itapuã aparece nos dados');
+  });
+
+  it('filtra por tipo e por ponto; técnico fica restrito ao próprio escopo', async () => {
+    const t = (await req('GET', '/api/dashboard?periodo=30&tipo=efluente', { token: gestor })).corpo;
+    assert.ok(t.porPonto.every((p) => p.tipo === 'efluente') && t.porPonto.length === 3);
+    const meu = (await req('GET', '/api/dashboard?periodo=90', { token: tecnico })).corpo;
+    const todos = (await req('GET', '/api/dashboard?periodo=90', { token: gestor })).corpo;
+    assert.ok(meu.kpis.atual.total < todos.kpis.atual.total);
+    assert.ok(meu.porTecnico.every((x) => x.matricula === '204871'));
+    const forcado = (await req('GET', '/api/dashboard?periodo=90&tecnicoId=u205233', { token: tecnico })).corpo;
+    assert.equal(forcado.kpis.atual.total, meu.kpis.atual.total, 'técnico não consegue olhar dados de outro');
+  });
+
+  it('compara pontos e valida parâmetros', async () => {
+    const r = await req('GET', '/api/dashboard/comparar?pontos=p01,p08&param=cloro&periodo=30', { token: gestor });
+    assert.equal(r.status, 200);
+    assert.equal(r.corpo.series.length, 2);
+    assert.equal(r.corpo.series[0].valores.length, r.corpo.dias.length);
+    assert.equal((await req('GET', '/api/dashboard/comparar?pontos=p01', { token: gestor })).status, 400);
+    assert.equal((await req('GET', '/api/dashboard?de=2020-01-01&ate=2026-11-01', { token: gestor })).status, 400);
+  });
+
+  it('exporta Excel válido com abas e gráficos', async () => {
+    const r = await req('GET', '/api/exportar/excel?periodo=30&param=cloro', { token: gestor });
+    assert.equal(r.status, 200);
+    assert.match(r.h.get('content-disposition'), /\.xlsx"/);
+    assert.equal(r.corpo.subarray(0, 2).toString(), 'PK');
+    const JSZip = (await import('jszip')).default;
+    const zip = await JSZip.loadAsync(r.corpo);
+    const nomes = Object.keys(zip.files);
+    assert.ok(nomes.filter((n) => n.startsWith('xl/charts/chart')).length >= 7);
+    const wb = await zip.file('xl/workbook.xml').async('string');
+    for (const aba of ['Resumo', 'Série diária', 'Por ponto', 'Por técnico', 'Mapa de calor', 'Coletas']) assert.ok(wb.includes(aba), aba);
+    assert.equal((await req('GET', '/api/exportar/excel', {})).status, 401);
+  });
+});
+
+describe('chave mestra (pula o rosto só naquele login)', () => {
+  it('login com chave certa pula o rosto; chave errada é recusada; sem chave segue o fluxo normal', async () => {
+    const db2 = bancoFalso();
+    await semear(db2, { agora: new Date() });
+    const srv = criarApp(db2, { ...config, faceChaveMestra: 'segredo-123' }).listen(0);
+    const u2 = `http://127.0.0.1:${srv.address().port}`;
+    const h = { 'Content-Type': 'application/json' };
+    const post = (corpo) => fetch(u2 + '/api/auth/login', { method: 'POST', headers: h, body: JSON.stringify(corpo) }).then((r) => r.json());
+
+    const semChave = await post({ matricula: '204871', senha: 'embasa123' });
+    assert.equal(semChave.etapa, 'face-cadastrar', 'sem chave, continua exigindo o rosto');
+
+    const errada = await post({ matricula: '204871', senha: 'embasa123', chaveMestra: 'errada' });
+    assert.match(errada.erro ?? '', /Chave mestra incorreta/);
+
+    const certa = await post({ matricula: '204871', senha: 'embasa123', chaveMestra: 'segredo-123' });
+    assert.equal(certa.etapa, 'ok');
+    assert.ok(certa.token);
+    const auth = { ...h, Authorization: 'Bearer ' + certa.token };
+    const c = await (await fetch(u2 + '/api/coletas', { method: 'POST', headers: auth, body: JSON.stringify({ pontoId: 'p01', leituras: { ph: 7, temperatura: 25, cloro: 1, turbidez: 1 } }) })).json();
+    assert.equal(c.verificacaoFacial, null, 'coleta feita com a chave mestra não tem verificação facial');
+
+    // Gestor também consegue entrar em qualquer conta com a chave, sem cadastrar rosto algum.
+    const gestor = await post({ matricula: '100200', senha: 'embasa123', chaveMestra: 'segredo-123' });
+    assert.equal(gestor.etapa, 'ok');
+    srv.close();
+  });
+});
+
+describe('modo sem verificação facial (FACE_OBRIGATORIA=false)', () => {
+  it('entra só com a senha, sem marcar a coleta como verificada', async () => {
+    const db2 = bancoFalso();
+    await semear(db2, { agora: new Date() });
+    const srv = criarApp(db2, { ...config, faceObrigatoria: false }).listen(0);
+    const u2 = `http://127.0.0.1:${srv.address().port}`;
+    const h = { 'Content-Type': 'application/json' };
+    const l = await (await fetch(u2 + '/api/auth/login', { method: 'POST', headers: h, body: JSON.stringify({ matricula: '204871', senha: 'embasa123' }) })).json();
+    assert.equal(l.etapa, 'ok');
+    const auth = { ...h, Authorization: 'Bearer ' + l.token };
+    const c = await (await fetch(u2 + '/api/coletas', { method: 'POST', headers: auth, body: JSON.stringify({ pontoId: 'p01', leituras: { ph: 7, temperatura: 25, cloro: 1, turbidez: 1 } }) })).json();
+    assert.equal(c.verificacaoFacial, null);
+    srv.close();
+  });
+});
+
+describe('águas marcadas (camada compartilhada do OpenStreetMap/Overpass)', () => {
+  let tecnico; let outroTecnico; let gestor;
+  before(async () => { tecnico = await entrar('204871', rostoA); outroTecnico = tecnico; gestor = await entrar('100200', rostoB); });
+
+  it('marca, lista para todos, cria o ponto de coleta correspondente e só o autor ou o gestor remove', async () => {
+    const r = await req('POST', '/api/aguas', { token: tecnico, corpo: { nome: 'Rio Joanes', tipo: 'rio', lat: -12.87, lng: -38.33, osmId: 'way/123', bairro: 'Joanes', geometria: { type: 'LineString', coordinates: [[-38.33, -12.87], [-38.34, -12.88]] } } });
+    assert.equal(r.status, 201);
+    assert.equal(r.corpo.agua.marcadoPor, 'João Santos');
+    assert.ok(r.corpo.ponto, 'já cria o ponto de coleta junto');
+    assert.equal(r.corpo.ponto.tipo, 'bruta');
+    assert.match(r.corpo.ponto.codigo, /^SSA-OSM-\d{3}$/);
+    assert.equal(r.corpo.ponto.nome, 'Rio Joanes');
+    assert.equal(r.corpo.ponto.bairro, 'Joanes');
+
+    const pontos = await req('GET', '/api/pontos', { token: tecnico });
+    assert.ok(pontos.corpo.some((p) => p.id === r.corpo.ponto.id), 'o novo ponto já aparece na lista de pontos');
+
+    const listaGestor = await req('GET', '/api/aguas', { token: gestor });
+    assert.ok(listaGestor.corpo.some((a) => a.id === r.corpo.agua.id), 'gestor vê a marcação de outro usuário');
+
+    assert.equal((await req('DELETE', '/api/aguas/' + r.corpo.agua.id, { token: gestor })).status, 200, 'gestor pode remover marcação de qualquer pessoa');
+  });
+
+  it('marcar o mesmo rio (mesmo osmId) de novo não duplica o ponto de coleta', async () => {
+    const a = await req('POST', '/api/aguas', { token: tecnico, corpo: { nome: 'Rio Una', tipo: 'rio', lat: -13, lng: -38.2, osmId: 'way/555' } });
+    const b = await req('POST', '/api/aguas', { token: gestor, corpo: { nome: 'Rio Una', tipo: 'rio', lat: -13, lng: -38.2, osmId: 'way/555' } });
+    assert.ok(a.corpo.ponto, 'primeira marcação cria o ponto');
+    assert.equal(b.corpo.ponto, null, 'segunda marcação do mesmo rio não cria outro ponto');
+  });
+
+  it('rejeita nome vazio, coordenadas inválidas e geometria grande demais', async () => {
+    assert.equal((await req('POST', '/api/aguas', { token: tecnico, corpo: { nome: '  ', lat: 0, lng: 0 } })).status, 400);
+    assert.equal((await req('POST', '/api/aguas', { token: tecnico, corpo: { nome: 'X', lat: 999, lng: 0 } })).status, 400);
+    const enorme = { type: 'LineString', coordinates: Array.from({ length: 4000 }, (_, i) => [i * 0.0001, i * 0.0001]) };
+    assert.equal((await req('POST', '/api/aguas', { token: tecnico, corpo: { nome: 'Rio Grande', lat: -12.9, lng: -38.4, geometria: enorme } })).status, 400);
+  });
+
+  it('o próprio autor remove; outro técnico não pode remover a marcação alheia', async () => {
+    const r = await req('POST', '/api/aguas', { token: tecnico, corpo: { nome: 'Lagoa do Abaeté', tipo: 'lago', lat: -12.97, lng: -38.38 } });
+    assert.equal(r.status, 201);
+    const terceiro = await entrar('204915', rostoA);
+    assert.equal((await req('DELETE', '/api/aguas/' + r.corpo.agua.id, { token: terceiro })).status, 403);
+    assert.equal((await req('DELETE', '/api/aguas/' + r.corpo.agua.id, { token: tecnico })).status, 200);
+    assert.equal((await req('GET', '/api/aguas', { token: gestor })).corpo.some((a) => a.id === r.corpo.agua.id), false);
+  });
+});
+
+describe('utilitários', () => {
+  it('período anterior tem o mesmo tamanho e termina na véspera', () => {
+    const p = resolverPeriodo({ de: '2026-11-01', ate: '2026-11-10' });
+    assert.equal(p.dias, 10);
+    assert.deepEqual(p.anterior, { de: '2026-10-22', ate: '2026-10-31' });
+  });
+  it('distância facial é simétrica e zero para vetores iguais', () => {
+    assert.equal(distancia(rostoA, rostoA), 0);
+    assert.ok(Math.abs(distancia(rostoA, rostoB) - distancia(rostoB, rostoA)) < 1e-12);
+  });
+});
