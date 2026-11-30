@@ -78,8 +78,9 @@ export class AuthService {
     return firstValueFrom(this.http.get<Desafio>('/api/auth/face/desafio', token ? this.com(token) : undefined));
   }
 
-  async verificarFace(preToken: string, descritor: number[], desafio: string): Promise<void> {
-    this.definirSessao(await firstValueFrom(this.http.post<RespostaSessao>('/api/auth/face/verificar', { descritor, desafio }, this.com(preToken))));
+  /** Envia alguns quadros do rosto; o servidor aprova pela maioria (mais robusto que um quadro só). */
+  async verificarFace(preToken: string, descritores: number[][], desafio: string): Promise<void> {
+    this.definirSessao(await firstValueFrom(this.http.post<RespostaSessao>('/api/auth/face/verificar', { descritores, desafio }, this.com(preToken))));
   }
 
   async cadastrarFace(token: string, descritores: number[][], desafio: string): Promise<void> {

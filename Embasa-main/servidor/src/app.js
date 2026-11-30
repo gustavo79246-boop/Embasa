@@ -7,6 +7,7 @@ import { rotasAguas } from './rotas/aguas.js';
 import { rotasAuth } from './rotas/auth.js';
 import { rotasDados } from './rotas/dados.js';
 import { rotasEquipe } from './rotas/equipe.js';
+import { rotasFace } from './rotas/face.js';
 import { rotasPainel } from './rotas/painel.js';
 
 export function criarApp(db, config) {
@@ -35,6 +36,8 @@ export function criarApp(db, config) {
 
   app.get('/api/saude', (_req, res) => res.json({ ok: true, hora: new Date().toISOString() }));
   app.use('/api/auth', rateLimit({ windowMs: 60_000, limit: config.limiteAuth ?? 40, standardHeaders: true, legacyHeaders: false, message: { erro: 'Muitas requisições. Aguarde um instante.' } }), rotasAuth(db, config));
+  // Verificação facial contínua e gravações: limite próprio (a verificação roda a cada poucos segundos).
+  app.use('/api/face', rateLimit({ windowMs: 60_000, limit: config.limiteFace ?? 300, standardHeaders: true, legacyHeaders: false, message: { erro: 'Muitas requisições. Aguarde um instante.' } }), rotasFace(db, config));
   app.use('/api/equipe', rotasEquipe(db));
   app.use('/api/aguas', rotasAguas(db));
   app.use('/api', rotasPainel(db));
@@ -49,6 +52,7 @@ export function criarApp(db, config) {
 
   app.use((err, _req, res, _next) => {
     if (err.type === 'entity.parse.failed') return res.status(400).json({ erro: 'JSON inválido.' });
+    if (err.type === 'entity.too.large') return res.status(413).json({ erro: 'Conteúdo grande demais.' });
     console.error(err);
     res.status(500).json({ erro: 'Erro interno do servidor.' });
   });

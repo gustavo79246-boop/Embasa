@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DetectorDeDesafio, FRONTAL, GIRO_MIN, P2, ear, earOlho, enquadramento, giro } from './face-math';
+import { DetectorDeDesafio, FRONTAL, GIRO_MIN, LUZ_MAX, LUZ_MIN, P2, dicaDeLuz, ear, earOlho, enquadramento, giro, luminosidade } from './face-math';
 
 /** Olho sintético com 6 pontos; "abertura" controla a altura em relação à largura. */
 const olho = (x0: number, abertura: number): P2[] => [
@@ -58,5 +58,21 @@ describe('face-math', () => {
     expect(enquadramento({ x: 100, y: 50, width: 480, height: 380 }, 640, 480)).toMatch(/Afaste/);
     expect(enquadramento({ x: 20, y: 150, width: 200, height: 200 }, 640, 480)).toMatch(/Centralize/);
     expect(enquadramento({ x: 220, y: 140, width: 200, height: 200 }, 640, 480)).toBeNull();
+  });
+});
+
+describe('luz do rosto', () => {
+  const pixels = (r: number, g: number, b: number, n = 4) => Array.from({ length: n }, () => [r, g, b, 255]).flat();
+
+  it('calcula a luminosidade média dos pixels', () => {
+    expect(luminosidade(pixels(0, 0, 0))).toBe(0);
+    expect(luminosidade(pixels(255, 255, 255))).toBeCloseTo(255, 3);
+    expect(luminosidade([])).toBe(0);
+  });
+
+  it('avisa quando a luz é pouca ou forte demais e aceita a faixa boa', () => {
+    expect(dicaDeLuz(LUZ_MIN - 1)).toMatch(/Pouca luz/);
+    expect(dicaDeLuz(LUZ_MAX + 1)).toMatch(/forte demais/);
+    expect(dicaDeLuz(130)).toBeNull();
   });
 });

@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs';
 import { Router } from 'express';
 import { assinarPre, assinarSessao, exigir, usuarioPublico } from '../auth.js';
 import { auditar } from '../db.js';
-import { amostrasConsistentes, consumirDesafio, descritorValido, melhorDistancia, novoDesafio } from '../face.js';
+import { amostrasConsistentes, consumirDesafio, descritorValido, melhorDistancia, novoDesafio, veredictoVarios } from '../face.js';
 
 const HASH_FALSO = bcrypt.hashSync('nao-existe', 10); // iguala o tempo de resposta quando a matrícula não existe
 
@@ -62,11 +62,13 @@ export function rotasAuth(db, config) {
     const u = req.usuario;
     if (bloqueado(u)) return res.status(429).json({ erro: `Muitas tentativas. Tente de novo em ${minutosRestantes(u)} min.` });
     if (!u.face?.descritores?.length) return res.status(409).json({ erro: 'Biometria facial ainda não cadastrada.' });
-    const { descritor, desafio } = req.body ?? {};
-    if (!descritorValido(descritor)) return res.status(400).json({ erro: 'Dados do rosto inválidos.' });
+    // Aceita um quadro (`descritor`) ou vários (`descritores`, até 5): com vários, vale a maioria.
+    const { descritor, descritores, desafio } = req.body ?? {};
+    const lista = Array.isArray(descritores) ? descritores : [descritor];
+    if (lista.length < 1 || lista.length > 5 || !lista.every(descritorValido)) return res.status(400).json({ erro: 'Dados do rosto inválidos.' });
     try { await consumirDesafio(db, desafio, u._id); } catch (e) { return res.status(400).json({ erro: e.message }); }
-    const dist = melhorDistancia(descritor, u.face.descritores);
-    if (dist > config.faceLimiar) {
+    const { ok, dist } = veredictoVarios(lista, u.face.descritores, config.faceLimiar);
+    if (!ok) {
       const { lock, restantes } = await registrarFalha(u, 'faceFalhas', 'face-recusada', req);
       return res.status(401).json({ erro: lock ? `Rosto não reconhecido. Acesso bloqueado por ${config.bloqueioMin} min.` : `Rosto não reconhecido. Restam ${restantes} tentativa(s).` });
     }

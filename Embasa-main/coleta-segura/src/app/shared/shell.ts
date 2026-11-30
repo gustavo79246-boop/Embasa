@@ -4,18 +4,18 @@ import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router
 import { filter } from 'rxjs';
 import { AuthService } from '../core/auth.service';
 import { DataService } from '../core/data.service';
+import { FaceMonitor } from './face-monitor';
 import { Icon } from './icon';
 import { Logo } from './logo';
 
 @Component({
   selector: 'app-shell',
-  imports: [RouterOutlet, RouterLink, Icon, Logo],
+  imports: [RouterOutlet, RouterLink, Icon, Logo, FaceMonitor],
   template: `
     <div class="app">
       <aside class="side">
         <a class="brand" routerLink="/inicio">
-          <span class="logo"><cs-logo [size]="26" /></span>
-          <span class="brand-txt"><b>ColetaSegura</b><small>Qualidade da água</small></span>
+          <span class="brand-txt"><cs-logo [size]="32" /><small>ColetaSegura · Qualidade da água</small></span>
         </a>
         <p class="eyebrow">{{ auth.gestor() ? 'Áreas do gestor' : 'Áreas do técnico' }}</p>
         <nav class="nav">
@@ -52,6 +52,7 @@ import { Logo } from './logo';
         <main class="page"><router-outlet /></main>
       </div>
     </div>
+    <cs-face-monitor [pausado]="emQr()" />
   `,
 })
 export class Shell {
@@ -71,6 +72,9 @@ export class Shell {
     base.push({ chave: 'perfil', rota: '/perfil', rotulo: 'Perfil', icone: 'user' });
     return base;
   });
+
+  /** A leitura de QR Code usa a câmera: a verificação facial é pausada enquanto ela está aberta. */
+  protected readonly emQr = computed(() => this.url().startsWith('/qr'));
 
   protected readonly secao = computed(() => {
     const u = this.url();

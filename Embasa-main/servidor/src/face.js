@@ -16,9 +16,25 @@ export function distancia(a, b) {
   return Math.sqrt(s);
 }
 
-/** Menor distância entre o descritor recebido e os cadastrados. */
+/** Menor distância entre o descritor recebido e os cadastrados (usada onde só há 1 amostra de referência). */
 export function melhorDistancia(descritor, cadastrados) {
   return Math.min(...cadastrados.map((c) => distancia(descritor, c)));
+}
+
+/**
+ * Distância robusta: com 3+ amostras cadastradas usa a média das 2 menores (uma amostra ruim sozinha não aprova um
+ * estranho); com menos, a menor. É a medida usada na verificação do login e na verificação contínua.
+ */
+export function distanciaRobusta(descritor, cadastrados) {
+  const ds = cadastrados.map((c) => distancia(descritor, c)).sort((a, b) => a - b);
+  return ds.length >= 3 ? (ds[0] + ds[1]) / 2 : ds[0];
+}
+
+/** Vários quadros do mesmo login: exige maioria dentro do limiar. `dist` é a mediana das distâncias. */
+export function veredictoVarios(descritores, cadastrados, limiar) {
+  const ds = descritores.map((d) => distanciaRobusta(d, cadastrados)).sort((a, b) => a - b);
+  const aprovados = ds.filter((d) => d <= limiar).length;
+  return { ok: aprovados > ds.length / 2, dist: ds[Math.floor((ds.length - 1) / 2)] };
 }
 
 /** No cadastro, todas as amostras precisam ser da mesma pessoa (evita lixo/rostos misturados). */

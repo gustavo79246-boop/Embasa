@@ -31,17 +31,17 @@ import { Icon } from '../shared/icon';
           <div style="display:flex;gap:12px"><cs-icon name="shield" /><div><b>Conexão</b><div class="sub">{{ data.online() ? 'Conectado ao servidor.' : 'Sem conexão no momento.' }}</div></div></div>
           <div style="display:flex;gap:12px"><cs-icon name="pin" /><div><b>Localização</b><div class="sub">{{ gps() }}</div></div>
             <button class="btn" type="button" style="margin-left:auto;min-height:36px" (click)="testarGps()">Testar</button></div>
-          <div style="display:flex;gap:12px"><cs-icon name="camera" /><div><b>Câmera</b><div class="sub">Usada para ler QR Codes e anexar a foto do local.</div></div></div>
+          <div style="display:flex;gap:12px"><cs-icon name="camera" /><div><b>Câmera</b><div class="sub">Usada para ler QR Codes, anexar a foto do local e na verificação facial contínua.</div></div></div>
         </div></div>
     </div>
 
     <div class="grid2" style="align-items:start">
       <div class="card"><h3>Biometria facial</h3>
-        <p class="sub">Confirma que é você no login e dá validade às coletas registradas.</p>
+        <p class="sub">Confirma que é você no login e durante o uso, e dá validade às coletas registradas.</p>
         <div style="display:grid;gap:10px;margin-top:14px">
           <div style="display:flex;gap:10px;align-items:center"><cs-icon name="face" /><span class="pill pill-green">Rosto cadastrado</span></div>
           @if (auth.verificadoEm(); as v) { <p class="hint"><cs-icon name="check" [size]="14" /> Rosto confirmado nesta sessão às {{ hora(v) }}.</p> }
-          <p class="hint">Guardamos só um código numérico do rosto (128 números), nunca a foto.</p>
+          <p class="hint">O cadastro guarda só um código numérico do rosto (128 números), não a foto. Durante o uso do app o rosto é verificado continuamente e a câmera é gravada.</p>
           @if (msgFace()) { <div class="alert green" role="status"><cs-icon name="check" />{{ msgFace() }}</div> }
           <button class="btn" type="button" (click)="atualizandoFace.set(true)"><cs-icon name="camera" [size]="16" /> Atualizar biometria</button>
         </div></div>

@@ -80,3 +80,21 @@ export function enquadramento(caixa: { x: number; y: number; width: number; heig
   if (Math.abs(cx - 0.5) > 0.2 || Math.abs(cy - 0.5) > 0.22) return 'Centralize o rosto na moldura';
   return null;
 }
+
+export const LUZ_MIN = 55;
+export const LUZ_MAX = 225;
+
+/** Luminosidade média (0–255) de pixels RGBA (ex.: o recorte do rosto no canvas). */
+export function luminosidade(rgba: ArrayLike<number>): number {
+  const n = Math.floor(rgba.length / 4);
+  let soma = 0;
+  for (let i = 0; i < n; i++) soma += 0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2];
+  return n ? soma / n : 0;
+}
+
+/** Luz ruim deixa o descritor instável (falsos "rosto diferente"). Retorna a instrução ou null se estiver boa. */
+export function dicaDeLuz(media: number): string | null {
+  if (media < LUZ_MIN) return 'Pouca luz. Procure um lugar mais iluminado';
+  if (media > LUZ_MAX) return 'Luz forte demais. Evite ficar de frente para janela ou lâmpada';
+  return null;
+}

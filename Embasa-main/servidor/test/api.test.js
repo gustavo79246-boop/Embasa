@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { criarApp } from '../src/app.js';
 import { config as base } from '../src/config.js';
@@ -7,7 +10,7 @@ import { resolverPeriodo } from '../src/analytics.js';
 import { semear } from '../src/seed.js';
 import { bancoFalso } from './fake-mongo.js';
 
-const config = { ...base, limiteAuth: 10000, frontDist: '/nao-existe' };
+const config = { ...base, limiteAuth: 10000, frontDist: '/nao-existe', gravacaoDir: mkdtempSync(path.join(os.tmpdir(), 'cs-grav-')) };
 let servidor; let url; let db;
 
 const rand = (n) => Array.from({ length: n }, () => Math.random() * 2 - 1);
@@ -291,5 +294,88 @@ describe('utilitários', () => {
   it('distância facial é simétrica e zero para vetores iguais', () => {
     assert.equal(distancia(rostoA, rostoA), 0);
     assert.ok(Math.abs(distancia(rostoA, rostoB) - distancia(rostoB, rostoA)) < 1e-12);
+  });
+});
+
+describe('verificação facial contínua e gravações', () => {
+  let tecnico; let gestor;
+  before(async () => { tecnico = await entrar('204871', rostoA); gestor = await entrar('100200', rostoB); });
+  const presenca = (token, corpo) => req('POST', '/api/face/presenca', { token, corpo });
+  const enviarVideo = async (token, corpo) => {
+    const r = await fetch(url + '/api/face/gravacao', { method: 'POST', headers: { 'Content-Type': 'video/webm', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: corpo });
+    return { status: r.status, corpo: await r.json() };
+  };
+  const webm = (n = 2048) => { const b = Buffer.alloc(n, 7); b.set([0x1a, 0x45, 0xdf, 0xa3]); return b; };
+  const auditorias = async (tipo) => (await db.collection('auditoria').find({ tipo, matricula: '204871' }).toArray()).length;
+
+  it('exige sessão completa', async () => {
+    assert.equal((await presenca(undefined, { estado: 'ausente' })).status, 401);
+  });
+
+  it('confirma o dono, recusa outro rosto e pede bloqueio após 3 falhas seguidas', async () => {
+    const ok = await presenca(tecnico, { descritores: [amostra(rostoA)], rostos: 1 });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.corpo.ok, true);
+    assert.equal(ok.corpo.estado, 'verificado');
+    assert.equal(ok.corpo.bloquear, false);
+    const f1 = await presenca(tecnico, { descritores: [amostra(rostoB)], rostos: 1 });
+    assert.equal(f1.corpo.estado, 'diferente');
+    assert.equal(f1.corpo.bloquear, false);
+    await presenca(tecnico, { descritores: [amostra(rostoB)] });
+    const f3 = await presenca(tecnico, { descritores: [amostra(rostoB)] });
+    assert.equal(f3.corpo.falhasSeguidas, 3);
+    assert.equal(f3.corpo.bloquear, true);
+    const volta = await presenca(tecnico, { descritores: [amostra(rostoA)] });
+    assert.equal(volta.corpo.ok, true);
+    assert.equal(volta.corpo.bloquear, false);
+    assert.equal(volta.corpo.falhasSeguidas, 0);
+  });
+
+  it('aceita estados sem rosto, avisa vários rostos e rejeita dados inválidos', async () => {
+    assert.equal((await presenca(tecnico, { estado: 'ausente' })).corpo.estado, 'ausente');
+    assert.equal((await presenca(tecnico, { estado: 'camera-negada' })).corpo.ok, false);
+    const varios = await presenca(tecnico, { descritores: [amostra(rostoA)], rostos: 2 });
+    assert.equal(varios.corpo.estado, 'varios-rostos');
+    assert.equal(varios.corpo.ok, true);
+    assert.equal((await presenca(tecnico, { estado: 'inventado' })).status, 400);
+    assert.equal((await presenca(tecnico, { descritores: [[1, 2, 3]] })).status, 400);
+  });
+
+  it('audita só as mudanças de estado, não cada verificação', async () => {
+    const antes = await auditorias('face-presenca-verificado');
+    await presenca(tecnico, { descritores: [amostra(rostoA)], rostos: 1 }); // varios-rostos -> verificado
+    await presenca(tecnico, { descritores: [amostra(rostoA)], rostos: 1 }); // igual: não audita de novo
+    assert.equal(await auditorias('face-presenca-verificado'), antes + 1);
+  });
+
+  it('aceita vídeo válido e recusa formato desconhecido, vazio e sem login', async () => {
+    assert.equal((await enviarVideo(tecnico, webm())).status, 201);
+    assert.equal((await enviarVideo(tecnico, Buffer.alloc(4096, 1))).status, 415);
+    assert.equal((await enviarVideo(tecnico, Buffer.alloc(10))).status, 400);
+    assert.equal((await enviarVideo(undefined, webm())).status, 401);
+  });
+
+  it('só o gestor lista e baixa gravações, e cada acesso fica na auditoria', async () => {
+    assert.equal((await req('GET', '/api/face/gravacoes', { token: tecnico })).status, 403);
+    const lista = await req('GET', '/api/face/gravacoes', { token: gestor });
+    assert.equal(lista.status, 200);
+    const g = lista.corpo.find((x) => x.matricula === '204871');
+    assert.ok(g && g.bytes >= 2048);
+    const baixa = await req('GET', `/api/face/gravacoes/${g.usuarioId}/${g.arquivo}`, { token: gestor });
+    assert.equal(baixa.status, 200);
+    assert.equal(baixa.corpo.length, g.bytes);
+    assert.equal((await req('GET', `/api/face/gravacoes/${g.usuarioId}/..%2F..%2Fsegredo`, { token: gestor })).status, 400);
+    assert.equal((await req('GET', `/api/face/gravacoes/${g.usuarioId}/${g.arquivo}`, { token: tecnico })).status, 403);
+    assert.equal((await db.collection('auditoria').find({ tipo: 'face-gravacao-acessada' }).toArray()).length, 1);
+  });
+
+  it('login com vários quadros vale pela maioria', async () => {
+    const tentar = async (descritores) => {
+      const l = await req('POST', '/api/auth/login', { corpo: { matricula: '204871', senha: 'embasa123' } });
+      const d = await req('GET', '/api/auth/face/desafio', { token: l.corpo.preToken });
+      return req('POST', '/api/auth/face/verificar', { token: l.corpo.preToken, corpo: { descritores, desafio: d.corpo.token } });
+    };
+    assert.equal((await tentar([amostra(rostoA), amostra(rostoB), amostra(rostoB)])).status, 401, 'minoria do dono não basta');
+    assert.equal((await tentar([amostra(rostoA), amostra(rostoA), amostra(rostoB)])).status, 200);
   });
 });

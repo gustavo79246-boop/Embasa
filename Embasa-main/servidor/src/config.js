@@ -28,6 +28,13 @@ export const config = {
   // FACE_CHAVE_MESTRA: código secreto que, informado junto da senha, pula o rosto só naquele login
   // (mantém a verificação facial normal ligada para quem não conhece a chave). Vazio = recurso desligado.
   faceChaveMestra: process.env.FACE_CHAVE_MESTRA || null,
+  // Verificação contínua durante a sessão: um pouco mais tolerante que o login (a pessoa se mexe, a luz muda).
+  faceContinuaLimiar: Number(process.env.FACE_LIMIAR_CONTINUA ?? 0.55),
+  faceContinuaMaxFalhas: 3, // verificações seguidas com outro rosto => o app bloqueia a tela
+  // Gravação de vídeo da câmera durante o uso (FACE_GRAVACAO=false desliga). Fica em disco, por pessoa, e é apagada após GRAVACAO_DIAS.
+  gravacaoAtiva: process.env.FACE_GRAVACAO !== 'false',
+  gravacaoDias: Number(process.env.GRAVACAO_DIAS ?? 3),
+  gravacaoDir: process.env.GRAVACAO_DIR ?? path.join(raiz, 'gravacoes'),
   faceMaxFalhas: 5,
   senhaMaxFalhas: 5,
   bloqueioMin: 5,

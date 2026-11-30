@@ -1,7 +1,7 @@
 import { Component, ElementRef, OnDestroy, afterNextRender, computed, input, output, signal, viewChild } from '@angular/core';
 import type * as FaceApi from '@vladmandic/face-api';
 import { Desafio } from '../core/auth.service';
-import { DetectorDeDesafio, FRONTAL, TEXTO_ACAO, ear, enquadramento, giro } from '../core/face-math';
+import { DetectorDeDesafio, FRONTAL, TEXTO_ACAO, dicaDeLuz, ear, enquadramento, giro, luminosidade } from '../core/face-math';
 import { Icon } from './icon';
 
 export interface CapturaFacial { descritores: number[][]; desafio: string }
@@ -133,6 +133,16 @@ export class FaceCapture implements OnDestroy {
     }
   }
 
+  /** Luminosidade média do recorte do rosto (reduzido a 32×32 só para medir a luz). */
+  private luzDoRosto(v: HTMLVideoElement, caixa: { x: number; y: number; width: number; height: number }): number {
+    const c = document.createElement('canvas');
+    c.width = 32; c.height = 32;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    if (!x) return 128;
+    x.drawImage(v, caixa.x, caixa.y, caixa.width, caixa.height, 0, 0, 32, 32);
+    return luminosidade(x.getImageData(0, 0, 32, 32).data);
+  }
+
   private semRosto(): void {
     this.estaveis = 0; this.frontais = 0;
     if (this.estado() === 'posicionar') this.setMensagem('Não encontro seu rosto. Posicione-se na frente da câmera.');
@@ -146,6 +156,8 @@ export class FaceCapture implements OnDestroy {
     if (est === 'posicionar') {
       const dica = enquadramento(det.detection.box, v.videoWidth, v.videoHeight);
       if (dica) { this.estaveis = 0; this.setMensagem(dica); return; }
+      const luz = dicaDeLuz(this.luzDoRosto(v, det.detection.box));
+      if (luz) { this.estaveis = 0; this.setMensagem(luz); return; }
       if (++this.estaveis < 6) { this.setMensagem('Fique parado por um instante…'); return; }
       try { this.desafio = await this.obterDesafio()(); } catch { this.estado.set('falha'); this.setMensagem('Falha ao falar com o servidor.'); this.parar(); return; }
       this.detector = new DetectorDeDesafio(this.desafio.acao);
@@ -168,13 +180,16 @@ export class FaceCapture implements OnDestroy {
 
     if (est === 'capturando') {
       if (Math.abs(g) > FRONTAL * 1.4) { this.setMensagem('Olhe de frente para a câmera'); return; }
-      if (performance.now() - this.ultimaAmostra < 350) return;
-      const completo = await this.api!.detectSingleFace(v, new this.api!.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 })).withFaceLandmarks(true).withFaceDescriptor();
+      if (performance.now() - this.ultimaAmostra < 500) return;
+      const luz = dicaDeLuz(this.luzDoRosto(v, det.detection.box));
+      if (luz) { this.setMensagem(luz); return; }
+      // Resolução maior que a da detecção contínua: o descritor sai mais preciso.
+      const completo = await this.api!.detectSingleFace(v, new this.api!.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.6 })).withFaceLandmarks(true).withFaceDescriptor();
       if (!completo) return;
       this.ultimaAmostra = performance.now();
       this.amostras.push(Array.from(completo.descriptor));
       this.pingTick.update((n) => n + 1);
-      const total = this.modo() === 'cadastrar' ? 5 : 1;
+      const total = this.modo() === 'cadastrar' ? 5 : 3; // no login, 3 quadros: o servidor aprova pela maioria
       this.progresso.set(this.amostras.length / total);
       if (this.amostras.length >= total) {
         this.estado.set('enviando'); this.setMensagem('Verificando…');

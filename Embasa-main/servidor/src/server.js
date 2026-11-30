@@ -2,6 +2,7 @@ import { config } from './config.js';
 import { conectarMongo } from './db.js';
 import { criarApp } from './app.js';
 import { semear } from './seed.js';
+import { limparAntigas } from './gravacoes.js';
 
 let conexao;
 try {
@@ -15,6 +16,14 @@ try {
 const { db } = conexao;
 const populado = await semear(db);
 if (populado) console.log('Banco vazio: dados de demonstração criados.', populado);
+
+if (config.gravacaoAtiva) {
+  const limpar = () => limparAntigas(config.gravacaoDir, config.gravacaoDias)
+    .then((n) => { if (n) console.log(`Gravações antigas apagadas: ${n}`); })
+    .catch((e) => console.error('Falha ao limpar gravações:', e.message));
+  limpar();
+  setInterval(limpar, 6 * 3600_000).unref();
+}
 
 const app = criarApp(db, config);
 const servidor = app.listen(config.porta, () => console.log(`ColetaSegura API em http://localhost:${config.porta}  (MongoDB: ${config.mongoUri}/${config.mongoDb})`));

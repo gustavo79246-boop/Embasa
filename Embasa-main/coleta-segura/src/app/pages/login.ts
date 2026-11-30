@@ -13,8 +13,8 @@ import { Logo } from '../shared/logo';
   template: `
     <div class="auth">
       <section class="auth-l">
-        <div style="display:flex;align-items:center;gap:10px"><cs-logo [size]="30" /><b style="font-size:18px">ColetaSegura</b></div>
-        <p class="eyebrow" style="color:#9dbbd3;margin-top:10px">Embasa · Qualidade da água</p>
+        <div><cs-logo [size]="44" cor="branco" [animar]="true" /></div>
+        <p class="eyebrow" style="color:#9dbbd3;margin-top:10px">ColetaSegura · Qualidade da água</p>
         <h1>Mais segurança<br />em cada coleta.</h1>
         <p class="lead">Do ponto de coleta ao registro digital. Informação confiável para cuidar da água.</p>
         <ul>
@@ -58,7 +58,7 @@ import { Logo } from '../shared/logo';
           </div>
           <cs-face-capture [modo]="etapa() === 'face-cadastrar' ? 'cadastrar' : 'verificar'" [obterDesafio]="pedirDesafio" (capturado)="capturado($event)" />
           @if (erro()) { <div class="alert red" role="alert"><cs-icon name="alert" />{{ erro() }}</div> }
-          <p class="hint" style="gap:8px;align-items:flex-start"><cs-icon name="shield" [size]="15" /> Privacidade: a análise acontece no seu aparelho. Guardamos apenas um código numérico do rosto, nunca a foto, e você pode pedir a exclusão ao gestor (LGPD).</p>
+          <p class="hint" style="gap:8px;align-items:flex-start"><cs-icon name="shield" [size]="15" /> Privacidade: o cadastro guarda apenas um código numérico do rosto, não a foto. Depois do login, enquanto o app estiver aberto, a câmera fica ligada (com um vídeo pequeno sempre visível na tela), confirmando que é você e gravando em vídeo; as gravações são guardadas no servidor por poucos dias e só o gestor acessa. Você pode pedir a exclusão ao gestor (LGPD).</p>
           <button class="btn block" type="button" (click)="voltar()"><cs-icon name="back" [size]="16" /> Voltar</button>
         </div>
         }
@@ -100,7 +100,7 @@ export class LoginPage {
     this.erro.set('');
     try {
       if (this.etapa() === 'face-cadastrar') await this.auth.cadastrarFace(this.preToken, c.descritores, c.desafio);
-      else await this.auth.verificarFace(this.preToken, c.descritores[0], c.desafio);
+      else await this.auth.verificarFace(this.preToken, c.descritores, c.desafio);
       this.router.navigateByUrl(this.auth.gestor() ? '/painel' : '/inicio');
     } catch (e) {
       this.erro.set(mensagemErro(e, 'Não foi possível verificar o rosto.'));
