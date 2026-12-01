@@ -59,6 +59,16 @@ Segurança e privacidade:
 - Só com a senha não se troca um rosto já cadastrado; recadastro exige sessão verificada e o **mesmo rosto**. Troca de pessoa: gestor em **Equipe → Resetar rosto**.
 - Limitação honesta: o desafio de presença é conferido no navegador. É uma barreira contra foto/tela simples, **não** um antifraude biométrico certificado. Para risco alto, adicione detecção de ataque de apresentação no servidor ou um serviço especializado.
 
+## Cadastro de técnicos e gestores
+
+Em **Equipe**, o gestor:
+
+- **Adiciona pessoas** (`POST /api/equipe`): tipo (técnico ou gestor), nome, matrícula (única; há botão "Sugerir"), e-mail (único), função, unidade, setor e base. A **senha** é definida pelo gestor ou gerada pelo servidor. Só o hash fica guardado.
+- **Define a senha de alguém** (`POST /api/equipe/:id/senha`), por exemplo quando a pessoa esquece. A pessoa vê um aviso para trocá-la em Perfil.
+- **Cadastra o rosto de outra pessoa** (`POST /api/equipe/:id/cadastrar-face`) com a pessoa diante da câmera do gestor. Só vale para quem ainda não tem rosto (para trocar, resetar antes) e usa o desafio de presença do gestor. A verificação contínua do gestor fica em pausa durante o cadastro.
+
+Tudo fica na auditoria (`usuario-criado`, `senha-redefinida-por-gestor`, `face-cadastrada-por-gestor`), sem senhas.
+
 ## Painel e Excel
 - **Painel** (menu Painel): filtros por período (7/30/90 dias ou datas), tipo, ponto, técnico (gestor) e parâmetro. Mostra KPIs com variação vs. período anterior, achados automáticos (reincidência, tendências de cloro/turbidez/pH, pontos sem coleta), coletas por dia atual x anterior, parâmetro no tempo com faixa de referência, conformidade por tipo, horário das coletas, **índice de risco por ponto**, comparativo entre técnicos, **mapa de calor semanal**, **comparador de 2 a 4 pontos** e tabela detalhada. Botão **Imprimir / PDF**.
 - **Baixar Excel** (respeita os filtros e o papel do usuário): abas *Resumo* (KPIs atual x anterior, achados, 4 gráficos), *Série diária* (2 gráficos), *Por ponto* (gráfico de risco, escalas de cor), *Por tipo*, *Por técnico*, *Mapa de calor*, *Coletas* (base com filtros) e *Referências*. Os totais são **fórmulas** (COUNTIFS/AVERAGEIFS) ligadas à aba *Coletas* e os gráficos são nativos do Excel.

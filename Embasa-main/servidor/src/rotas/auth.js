@@ -110,7 +110,7 @@ export function rotasAuth(db, config) {
     if (typeof nova !== 'string' || nova.length < 8) return res.status(400).json({ erro: 'A nova senha precisa ter ao menos 8 caracteres.' });
     if (!(await bcrypt.compare(String(atual ?? ''), req.usuario.senhaHash))) return res.status(403).json({ erro: 'Senha atual incorreta.' });
     if (nova === atual) return res.status(400).json({ erro: 'A nova senha deve ser diferente da atual.' });
-    await U.updateOne({ _id: req.usuario._id }, { $set: { senhaHash: await bcrypt.hash(nova, 10) } });
+    await U.updateOne({ _id: req.usuario._id }, { $set: { senhaHash: await bcrypt.hash(nova, 10), senhaTemporaria: false } });
     await auditar(db, 'senha-alterada', { matricula: req.usuario.matricula, ip: ip(req) });
     res.json({ ok: true });
   });

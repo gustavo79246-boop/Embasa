@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import type * as FaceApi from '@vladmandic/face-api';
 import { firstValueFrom } from 'rxjs';
-import { dicaDeLuz, ear, luminosidade } from './face-math';
+import { dicaDeLuz, ear, giro, giroBase, luminosidade, olhandoParaTela } from './face-math';
 
 export type EstadoPresenca =
   | 'iniciando' | 'verificando' | 'verificado' | 'varios-rostos' | 'rosto-ausente'
@@ -17,7 +17,9 @@ interface Deteccao {
 interface RespostaPresenca { ok: boolean; estado: string; bloquear: boolean }
 
 // Ajustes da verificação contínua (o limiar de identidade fica no servidor: FACE_LIMIAR_CONTINUA).
-const TICK_MS = 300; // detecção local (presença, piscar)
+const TICK_MS = 120; // detecção local (presença, olhar, piscar): o mais constante que o aparelho aguenta
+const OLHAR_QUADROS = 2; // quadros seguidos fora da tela para considerar que parou de olhar (≈ 0,3 s)
+const CALIBRA_QUADROS = 10; // quadros iniciais para descobrir o giro "normal" da pessoa (câmera fora do eixo)
 const CHECK_MS = 4000; // identidade: envia o rosto ao servidor a cada tanto
 const AUSENTE_AVISA_MS = 2000;
 const AUSENTE_REPORTA_MS = 15000; // sem rosto por tanto tempo => servidor registra a ausência
@@ -41,6 +43,10 @@ export class PresencaService {
   readonly stream = signal<MediaStream | null>(null);
   readonly precisaPiscar = signal(false);
   readonly dicaLuz = signal<string | null>(null);
+  /** false assim que a pessoa para de olhar para a tela (rosto sumiu ou cabeça virada): a tela fica branca com a logo. */
+  readonly olhando = signal(true);
+  /** true enquanto outra tela usa a câmera de propósito (ex.: o gestor cadastrando o rosto de outra pessoa): pausa a verificação. */
+  readonly camExterna = signal(false);
 
   private api?: typeof FaceApi;
   private video: HTMLVideoElement | null = null;
@@ -57,6 +63,9 @@ export class PresencaService {
   private ausenteDesde: number | null = null;
   private enviando = false;
   private offline = false;
+  private foraSeguidos = 0;
+  private amostrasBase: number[] = [];
+  private base = 0;
   private gravacaoRecusada = false;
   private fila: Blob[] = [];
   private subindo = false;
@@ -92,6 +101,7 @@ export class PresencaService {
     this.ativo = true;
     const agora = Date.now();
     this.ultimoCheck = 0; this.ultimoOk = agora; this.ultimoPiscar = agora; this.ausenteDesde = null; this.offline = false;
+    this.foraSeguidos = 0; this.amostrasBase = []; this.base = 0; this.olhando.set(true);
     this.estado.set('verificando');
     void this.tick(g);
     this.iniciarGravacao(g);
@@ -147,6 +157,7 @@ export class PresencaService {
     this.stream.set(null);
     this.precisaPiscar.set(false);
     this.dicaLuz.set(null);
+    this.olhando.set(true);
   }
 
   // ---- verificação -------------------------------------------------------------------------------------------
@@ -172,6 +183,7 @@ export class PresencaService {
 
     const grandes = rostos.filter((r) => r.detection.box.width >= (v.videoWidth || 640) * 0.12);
     if (grandes.length === 0) {
+      this.marcarOlhar(false);
       this.ausenteDesde ??= agora;
       const t = agora - this.ausenteDesde;
       if (t >= AUSENTE_AVISA_MS) this.definir('rosto-ausente');
@@ -183,6 +195,16 @@ export class PresencaService {
 
     // Piscar: aviso (não bloqueia) se um rosto "parado" não pisca — pode ser foto ou vídeo na frente da câmera.
     const principal = grandes.reduce((a, b) => (b.detection.box.width > a.detection.box.width ? b : a));
+    // Olhando para a tela? (giro lateral da cabeça em relação ao normal da pessoa, calibrado nos primeiros quadros)
+    const g = giro(principal.landmarks.positions);
+    if (this.amostrasBase.length < CALIBRA_QUADROS) {
+      this.amostrasBase.push(g);
+      if (this.amostrasBase.length === CALIBRA_QUADROS) this.base = giroBase(this.amostrasBase);
+      this.marcarOlhar(true);
+    } else {
+      this.marcarOlhar(olhandoParaTela(g, this.base, this.olhando()));
+    }
+
     if (ear(principal.landmarks.positions) < 0.2) this.ultimoPiscar = agora;
     this.precisaPiscar.set(agora - this.ultimoPiscar > SEM_PISCAR_MS);
 
@@ -219,6 +241,15 @@ export class PresencaService {
       else if (e.status === 409) this.parar(); // sem biometria cadastrada: nada a verificar
     } finally {
       this.enviando = false;
+    }
+  }
+
+  private marcarOlhar(ok: boolean): void {
+    if (ok) {
+      this.foraSeguidos = 0;
+      if (!this.olhando()) this.olhando.set(true);
+    } else if (++this.foraSeguidos >= OLHAR_QUADROS && this.olhando()) {
+      this.olhando.set(false);
     }
   }
 

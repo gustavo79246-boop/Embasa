@@ -6,6 +6,8 @@ export type Papel = 'tecnico' | 'gestor';
 export interface Usuario {
   id: string; matricula: string; nome: string; email: string; setor: string; funcao: string;
   base: string; unidade: string; papel: Papel; faceCadastrada: boolean;
+  /** true enquanto a pessoa ainda usa a senha temporária dada pelo gestor. */
+  senhaTemporaria?: boolean;
 }
 export interface Desafio { acao: 'piscar' | 'virar-esquerda' | 'virar-direita'; token: string }
 export interface RespostaLogin { etapa: 'face-verificar' | 'face-cadastrar' | 'ok'; preToken: string; nome: string; token?: string; usuario?: Usuario }
@@ -87,8 +89,14 @@ export class AuthService {
     this.definirSessao(await firstValueFrom(this.http.post<RespostaSessao>('/api/auth/face/cadastrar', { descritores, desafio }, this.com(token))));
   }
 
-  alterarSenha(atual: string, nova: string): Promise<unknown> {
-    return firstValueFrom(this.http.post('/api/auth/senha', { atual, nova }));
+  async alterarSenha(atual: string, nova: string): Promise<void> {
+    await firstValueFrom(this.http.post('/api/auth/senha', { atual, nova }));
+    const u = this.usuario();
+    if (u?.senhaTemporaria) { // a senha temporária deixou de valer: tira o aviso e guarda a sessão atualizada
+      this.usuario.set({ ...u, senhaTemporaria: false });
+      const t = this.token();
+      if (t) localStorage.setItem(KEY, JSON.stringify({ token: t, usuario: this.usuario() }));
+    }
   }
 
   recuperar(matricula: string): Promise<unknown> {

@@ -49,6 +49,9 @@ import { Logo } from './logo';
             <div class="who"><b>{{ data.tecnico.nome }}</b><small>{{ auth.gestor() ? 'Gestor' : 'Técnico' }} · Matrícula {{ data.tecnico.matricula }}</small></div>
           </div>
         </header>
+        @if (auth.usuario()?.senhaTemporaria) {
+          <div class="alert amber" role="status" style="margin:16px 24px 0"><cs-icon name="alert" /><div><b>Você está usando uma senha temporária</b>Troque agora em <a routerLink="/perfil" style="font-weight:600;text-decoration:underline">Perfil → Alterar senha</a>.</div></div>
+        }
         <main class="page"><router-outlet /></main>
       </div>
     </div>

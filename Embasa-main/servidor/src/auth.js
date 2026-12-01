@@ -41,6 +41,6 @@ export const exigirPapel = (...papeis) => (req, res, next) =>
 export function usuarioPublico(u) {
   return {
     id: u._id, matricula: u.matricula, nome: u.nome, email: u.email, setor: u.setor, funcao: u.funcao,
-    base: u.base, unidade: u.unidade, papel: u.papel, faceCadastrada: !!u.face?.descritores?.length,
+    base: u.base, unidade: u.unidade, papel: u.papel, faceCadastrada: !!u.face?.descritores?.length, senhaTemporaria: !!u.senhaTemporaria,
   };
 }

@@ -3,6 +3,7 @@ import { Router } from '@angular/router';
 import { AuthService } from '../core/auth.service';
 import { DataService } from '../core/data.service';
 import { EstadoPresenca, PresencaService } from '../core/presenca.service';
+import { Logo } from './logo';
 
 const ROTULOS: Record<EstadoPresenca, string> = {
   iniciando: 'Iniciando…',
@@ -19,6 +20,7 @@ const ROTULOS: Record<EstadoPresenca, string> = {
 /** Câmera pequena sempre visível (com selo de gravação) + tela de bloqueio quando o rosto não confere. */
 @Component({
   selector: 'cs-face-monitor',
+  imports: [Logo],
   template: `
     @if (ativo()) {
       <div class="bolha" [attr.data-t]="tom()" role="status" aria-live="polite">
@@ -29,6 +31,9 @@ const ROTULOS: Record<EstadoPresenca, string> = {
           <button class="btn retry" type="button" (click)="p.iniciar()">Tentar de novo</button>
         }
       </div>
+      @if (!p.olhando() && !p.bloqueado()) {
+        <div class="branco" role="img" aria-label="Tela protegida. Olhe para a tela para continuar."><cs-logo [size]="56" /></div>
+      }
       @if (p.bloqueado()) {
         <div class="veu" role="alertdialog" aria-modal="true" aria-labelledby="fm-b">
           <section class="painel">
@@ -41,7 +46,7 @@ const ROTULOS: Record<EstadoPresenca, string> = {
     }
   `,
   styles: `
-    .bolha{position:fixed;right:1rem;bottom:1rem;z-index:1800;width:8.25rem;border-radius:.75rem;overflow:hidden;background:#0b1620;border:3px solid #2dc8a4;box-shadow:0 .375rem 1.25rem rgba(0,0,0,.28)}
+    .bolha{position:fixed;right:1rem;bottom:1rem;z-index:3500;width:8.25rem;border-radius:.75rem;overflow:hidden;background:#0b1620;border:3px solid #2dc8a4;box-shadow:0 .375rem 1.25rem rgba(0,0,0,.28)}
     .bolha[data-t=aviso]{border-color:#e0a100}
     .bolha[data-t=erro]{border-color:#d64545}
     .bolha video{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;transform:scaleX(-1)}
@@ -50,6 +55,7 @@ const ROTULOS: Record<EstadoPresenca, string> = {
     .rec.off i{background:#999;animation:none}
     .st{display:block;padding:.25rem .375rem;font:600 .6875rem/1.2 Inter,sans-serif;color:#fff;background:rgba(0,0,0,.62);text-align:center}
     .retry{position:absolute;inset:auto .375rem 1.75rem;min-height:1.75rem;font-size:.6875rem;padding:0 .5rem}
+    .branco{position:fixed;inset:0;z-index:2500;background:#fff;display:grid;place-items:center;padding:1.5rem}
     .veu{position:fixed;inset:0;z-index:3000;display:grid;place-items:center;padding:1rem;background:rgba(8,58,102,.82)}
     .painel{background:#fff;border-radius:1rem;padding:1.5rem;max-width:26rem;width:100%;display:grid;gap:.875rem}
     .painel h2{font-size:1.25rem;margin:0}
@@ -94,7 +100,7 @@ export class FaceMonitor implements OnDestroy {
   constructor() {
     effect(() => {
       const ativo = this.ativo();
-      const pausa = this.pausado();
+      const pausa = this.pausado() || this.p.camExterna();
       untracked(() => {
         if (!ativo) this.p.parar();
         else if (pausa) this.p.pausar();

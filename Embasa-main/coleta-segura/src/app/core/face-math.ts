@@ -98,3 +98,20 @@ export function dicaDeLuz(media: number): string | null {
   if (media > LUZ_MAX) return 'Luz forte demais. Evite ficar de frente para janela ou lâmpada';
   return null;
 }
+
+export const OLHAR_LIMITE = 0.2; // desvio de giro acima disso = cabeça virada para o lado
+export const OLHAR_VOLTA = 0.15; // para voltar a "olhando" o desvio precisa cair abaixo disso (evita piscar)
+export const OLHAR_BASE_MAX = 0.15;
+
+/** Giro "normal" da pessoa diante da câmera (câmera fora do eixo): mediana das amostras, limitada a ±OLHAR_BASE_MAX. */
+export function giroBase(amostras: number[]): number {
+  if (amostras.length === 0) return 0;
+  const o = [...amostras].sort((a, b) => a - b);
+  const m = o.length % 2 ? o[(o.length - 1) / 2] : (o[o.length / 2 - 1] + o[o.length / 2]) / 2;
+  return Math.max(-OLHAR_BASE_MAX, Math.min(OLHAR_BASE_MAX, m));
+}
+
+/** A cabeça está voltada para a tela? Só vale o giro lateral (olhar para baixo, para o celular, é normal). */
+export function olhandoParaTela(giroAtual: number, base: number, jaOlhando: boolean): boolean {
+  return Math.abs(giroAtual - base) <= (jaOlhando ? OLHAR_LIMITE : OLHAR_VOLTA);
+}

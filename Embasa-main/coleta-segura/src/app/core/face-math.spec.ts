@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DetectorDeDesafio, FRONTAL, GIRO_MIN, LUZ_MAX, LUZ_MIN, P2, dicaDeLuz, ear, earOlho, enquadramento, giro, luminosidade } from './face-math';
+import { DetectorDeDesafio, FRONTAL, GIRO_MIN, LUZ_MAX, LUZ_MIN, P2, dicaDeLuz, ear, earOlho, enquadramento, giro, giroBase, luminosidade, olhandoParaTela } from './face-math';
 
 /** Olho sintético com 6 pontos; "abertura" controla a altura em relação à largura. */
 const olho = (x0: number, abertura: number): P2[] => [
@@ -74,5 +74,28 @@ describe('luz do rosto', () => {
     expect(dicaDeLuz(LUZ_MIN - 1)).toMatch(/Pouca luz/);
     expect(dicaDeLuz(LUZ_MAX + 1)).toMatch(/forte demais/);
     expect(dicaDeLuz(130)).toBeNull();
+  });
+});
+
+describe('olhar para a tela', () => {
+  it('rosto de frente está olhando; cabeça virada para qualquer lado não está', () => {
+    expect(olhandoParaTela(0, 0, true)).toBe(true);
+    expect(olhandoParaTela(0.19, 0, true)).toBe(true);
+    expect(olhandoParaTela(0.25, 0, true)).toBe(false);
+    expect(olhandoParaTela(-0.25, 0, true)).toBe(false);
+  });
+
+  it('tem histerese: depois de desviar, só volta a olhar com o giro bem mais perto do centro', () => {
+    expect(olhandoParaTela(0.18, 0, false)).toBe(false);
+    expect(olhandoParaTela(0.14, 0, false)).toBe(true);
+  });
+
+  it('respeita a base da pessoa (câmera fora do eixo) e limita essa base', () => {
+    expect(giroBase([0.1, 0.12, 0.08])).toBeCloseTo(0.1, 5);
+    expect(giroBase([0.9, 0.8, 0.7])).toBe(0.15);
+    expect(giroBase([-0.9])).toBe(-0.15);
+    expect(giroBase([])).toBe(0);
+    expect(olhandoParaTela(0.3, 0.12, true)).toBe(true);
+    expect(olhandoParaTela(0.3, 0, true)).toBe(false);
   });
 });

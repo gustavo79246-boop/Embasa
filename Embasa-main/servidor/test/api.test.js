@@ -379,3 +379,115 @@ describe('verificação facial contínua e gravações', () => {
     assert.equal((await tentar([amostra(rostoA), amostra(rostoA), amostra(rostoB)])).status, 200);
   });
 });
+
+describe('cadastro de técnicos e gestores', () => {
+  let gestor; let tecnico;
+  const novo = (extra = {}) => ({ matricula: '300100', nome: '  Paulo   Ribeiro ', email: 'Paulo.Ribeiro@embasa.ba.gov.br', papel: 'tecnico', ...extra });
+  before(async () => { gestor = await entrar('100200', rostoB); tecnico = await entrar('204871', rostoA); });
+
+  it('só o gestor cadastra pessoas', async () => {
+    assert.equal((await req('POST', '/api/equipe', { token: tecnico, corpo: novo() })).status, 403);
+    assert.equal((await req('POST', '/api/equipe', { corpo: novo() })).status, 401);
+  });
+
+  it('cadastra um técnico com senha temporária, que entra e precisa cadastrar o rosto', async () => {
+    const c = await req('POST', '/api/equipe', { token: gestor, corpo: novo() });
+    assert.equal(c.status, 201, JSON.stringify(c.corpo));
+    assert.equal(c.h.get('cache-control'), 'no-store');
+    assert.equal(c.corpo.nome, 'Paulo Ribeiro');
+    assert.ok(c.corpo.senhaTemporaria.length >= 8);
+    const l = await req('POST', '/api/auth/login', { corpo: { matricula: '300100', senha: c.corpo.senhaTemporaria } });
+    assert.equal(l.corpo.etapa, 'face-cadastrar');
+    const lista = await req('GET', '/api/equipe', { token: gestor });
+    const m = lista.corpo.find((x) => x.matricula === '300100');
+    assert.equal(m.papel, 'tecnico');
+    assert.equal(m.senhaTemporaria, true);
+    assert.equal(JSON.stringify(lista.corpo).includes(c.corpo.senhaTemporaria), false, 'a senha não volta em nenhuma listagem');
+    assert.equal(JSON.stringify(await db.collection('usuarios').findOne({ matricula: '300100' })).includes(c.corpo.senhaTemporaria), false, 'só o hash é guardado');
+  });
+
+  it('marca a senha como temporária até a pessoa trocá-la', async () => {
+    const c = await req('POST', '/api/equipe', { token: gestor, corpo: novo({ matricula: '300101', email: 'ana.lima@embasa.ba.gov.br', nome: 'Ana Lima', papel: 'gestor' }) });
+    assert.equal(c.status, 201);
+    const rostoC = norm(rand(128));
+    const token = await entrar('300101', rostoC, c.corpo.senhaTemporaria);
+    const eu = await req('GET', '/api/auth/eu', { token });
+    assert.equal(eu.corpo.usuario.papel, 'gestor');
+    assert.equal(eu.corpo.usuario.senhaTemporaria, true);
+    assert.equal((await req('GET', '/api/equipe', { token })).status, 200, 'o novo gestor já acessa a equipe');
+    assert.equal((await req('POST', '/api/auth/senha', { token, corpo: { atual: c.corpo.senhaTemporaria, nova: 'NovaSenha123' } })).status, 200);
+    assert.equal((await req('GET', '/api/auth/eu', { token })).corpo.usuario.senhaTemporaria, false);
+  });
+
+  it('recusa matrícula ou e-mail repetidos e dados inválidos', async () => {
+    assert.equal((await req('POST', '/api/equipe', { token: gestor, corpo: novo() })).status, 409);
+    assert.equal((await req('POST', '/api/equipe', { token: gestor, corpo: novo({ matricula: '300102' }) })).status, 409, 'e-mail repetido');
+    assert.equal((await req('POST', '/api/equipe', { token: gestor, corpo: novo({ matricula: '204871', email: 'outro@embasa.ba.gov.br' }) })).status, 409);
+    for (const ruim of [{ matricula: 'abc' }, { matricula: '12' }, { nome: 'A' }, { email: 'sem-arroba' }, { papel: 'admin' }, { funcao: 'x'.repeat(81) }]) {
+      assert.equal((await req('POST', '/api/equipe', { token: gestor, corpo: novo({ matricula: '300103', email: 'novo@embasa.ba.gov.br', ...ruim }) })).status, 400, JSON.stringify(ruim));
+    }
+  });
+
+  it('registra o cadastro na auditoria sem a senha', async () => {
+    const a = await db.collection('auditoria').find({ tipo: 'usuario-criado' }).toArray();
+    assert.ok(a.length >= 2);
+    assert.equal(a.some((x) => JSON.stringify(x).toLowerCase().includes('senha')), false);
+    assert.equal(a[0].porMatricula, '100200');
+  });
+
+  it('o gestor pode definir a senha na criação e recusa senha fraca', async () => {
+    const c = await req('POST', '/api/equipe', { token: gestor, corpo: novo({ matricula: '300110', email: 'rita.alves@embasa.ba.gov.br', nome: 'Rita Alves', senha: 'MinhaSenha1', setor: 'Laboratório', base: 'Camaçari · BA' }) });
+    assert.equal(c.status, 201, JSON.stringify(c.corpo));
+    assert.equal(c.corpo.senhaTemporaria, 'MinhaSenha1');
+    assert.equal((await req('POST', '/api/auth/login', { corpo: { matricula: '300110', senha: 'MinhaSenha1' } })).corpo.etapa, 'face-cadastrar');
+    const salvo = await db.collection('usuarios').findOne({ matricula: '300110' });
+    assert.equal(salvo.setor, 'Laboratório');
+    assert.equal(salvo.base, 'Camaçari · BA');
+    assert.equal(JSON.stringify(salvo).includes('MinhaSenha1'), false, 'só o hash é guardado');
+    for (const fraca of ['curta', ' espaco-no-inicio', 'x'.repeat(73)]) {
+      assert.equal((await req('POST', '/api/equipe', { token: gestor, corpo: novo({ matricula: '300111', email: 'fraca@embasa.ba.gov.br', senha: fraca }) })).status, 400, fraca);
+    }
+  });
+
+  it('o gestor redefine a senha de outra pessoa, mas não a própria por aqui', async () => {
+    assert.equal((await req('POST', '/api/equipe/u300110/senha', { token: tecnico, corpo: { senha: 'Qualquer123' } })).status, 403);
+    assert.equal((await req('POST', '/api/equipe/u100200/senha', { token: gestor, corpo: { senha: 'Qualquer123' } })).status, 400);
+    assert.equal((await req('POST', '/api/equipe/uNAO/senha', { token: gestor, corpo: {} })).status, 404);
+    assert.equal((await req('POST', '/api/equipe/u300110/senha', { token: gestor, corpo: { senha: 'curta' } })).status, 400);
+    const r1 = await req('POST', '/api/equipe/u300110/senha', { token: gestor, corpo: { senha: 'Outra1234' } });
+    assert.equal(r1.status, 200);
+    assert.equal(r1.corpo.senhaTemporaria, 'Outra1234');
+    assert.equal((await req('POST', '/api/auth/login', { corpo: { matricula: '300110', senha: 'MinhaSenha1' } })).status, 401, 'a senha antiga deixa de valer');
+    assert.equal((await req('POST', '/api/auth/login', { corpo: { matricula: '300110', senha: 'Outra1234' } })).status, 200);
+    const r2 = await req('POST', '/api/equipe/u300110/senha', { token: gestor, corpo: {} });
+    assert.ok(r2.corpo.senhaTemporaria.length >= 8, 'sem senha informada, o servidor gera uma');
+  });
+
+  it('o gestor cadastra o rosto de outra pessoa, uma única vez, com desafio e auditoria', async () => {
+    const rostoD = norm(rand(128));
+    const desafio = async () => (await req('GET', '/api/auth/face/desafio', { token: gestor })).corpo.token;
+    const enviar = async (token, descritores, d) => req('POST', '/api/equipe/u300110/cadastrar-face', { token, corpo: { descritores, desafio: d ?? await desafio() } });
+    const boas = () => [amostra(rostoD), amostra(rostoD), amostra(rostoD), amostra(rostoD)];
+
+    assert.equal((await enviar(tecnico, boas())).status, 403);
+    assert.equal((await enviar(gestor, [amostra(rostoD)])).status, 400, 'poucas amostras');
+    assert.equal((await enviar(gestor, [amostra(rostoD), amostra(rostoD), amostra(rostoB), amostra(rostoB)])).status, 422, 'amostras de pessoas diferentes');
+    assert.equal((await enviar(gestor, boas(), 'desafio-falso')).status, 400);
+    const d = await desafio();
+    assert.equal((await enviar(gestor, boas(), d)).status, 200);
+    assert.equal((await enviar(gestor, boas(), d)).status, 409, 'já tem rosto (e o desafio é de uso único)');
+    const m = (await req('GET', '/api/equipe', { token: gestor })).corpo.find((x) => x.matricula === '300110');
+    assert.equal(m.faceCadastrada, true);
+    assert.equal((await db.collection('usuarios').findOne({ matricula: '300110' })).face.cadastradoPor, '100200');
+    // No primeiro acesso a pessoa já passa pela verificação (não pelo cadastro) e entra com o próprio rosto.
+    const l = await req('POST', '/api/auth/login', { corpo: { matricula: '300110', senha: 'Outra1234' } });
+    assert.equal(l.status, 200);
+    assert.ok((await req('POST', '/api/equipe/u300110/senha', { token: gestor, corpo: { senha: 'Final12345' } })).status === 200);
+    assert.ok(await entrar('300110', rostoD, 'Final12345'));
+    const a = await db.collection('auditoria').find({ tipo: 'face-cadastrada-por-gestor' }).toArray();
+    assert.equal(a.length, 1);
+    assert.equal(a[0].porMatricula, '100200');
+    assert.equal((await req('POST', '/api/equipe/uNAO/cadastrar-face', { token: gestor, corpo: { descritores: boas(), desafio: await desafio() } })).status, 404);
+  });
+});
+
